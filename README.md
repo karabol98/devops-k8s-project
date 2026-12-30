@@ -1,95 +1,119 @@
-# 🚀 Cloud-Native DevOps Project: End-to-End Microservices on AWS
+# DevOps project: Flask + Redis on Kubernetes
 
-This repository contains a full-stack DevOps project demonstrating a production-ready CI/CD pipeline, Infrastructure as Code (IaC), and Observability stack on AWS.
+A personal project where I practise the full path from code to a running application: Docker, Kubernetes, Helm, Terraform on AWS and CI/CD with GitHub Actions.
 
-## 🏗 Architecture Overview
-The project deploys a Python Flask application connected to a Redis database for state management. The entire infrastructure is provisioned programmatically using Terraform and deployed to an Amazon EKS (Kubernetes) cluster via GitHub Actions.
+The application is small on purpose. It is a Flask API that counts visits in Redis, so the focus stays on how it is built, tested and deployed.
 
-### Key Technologies
-* **Cloud Provider:** AWS (EKS, ECR, VPC, IAM)
-* **Infrastructure as Code:** Terraform
-* **Containerization:** Docker
-* **Orchestration:** Kubernetes (K8s)
-* **CI/CD:** GitHub Actions
-* **Database:** Redis (StatefulSet/Deployment)
-* **Observability:** Prometheus & Grafana (Helm Charts)
+## How it works
 
----
+```mermaid
+flowchart LR
+    PR[Pull request] --> CI[Helm CI on GitHub Actions]
+    CI --> Kind[Temporary kind cluster]
+    Manual[Manual run] --> CD[Deploy workflow on GitHub Actions]
+    CD --> ECR[Amazon ECR]
+    CD --> EKS[Amazon EKS]
+    TF[Terraform] --> ECR
+    TF --> EKS
+```
 
-## 🛠 Project Components
+| Part | What it does | Where |
+|---|---|---|
+| Application | Flask API with `/` (visit counter) and `/health` | `app.py`, `Dockerfile` |
+| Helm chart | Installs Flask and Redis, with health probes and resource limits | `charts/devops-app` |
+| CI | Builds the image and tests the chart on every pull request | `.github/workflows/helm-ci.yml` |
+| Infrastructure | VPC across 2 availability zones, ECR and an EKS cluster with Spot nodes | `terraform` |
+| Deploy to AWS | Pushes the image to ECR and applies the manifests to EKS | `.github/workflows/deploy.yml`, `kubernetes` |
+| Monitoring | Prometheus and Grafana, installed with the kube-prometheus-stack chart | see below |
 
-### 1. Application Layer (Microservices)
-* **Frontend/API:** Python Flask app serving a JSON API with a visitor counter.
-* **Database:** Redis instance for persisting hit counts.
-* **Service Discovery:** Kubernetes Services (ClusterIP & LoadBalancer) handle internal networking.
+## Run it locally
 
-### 2. Infrastructure (Terraform)
-* Provisioned a custom **VPC** with Public/Private subnets across 2 Availability Zones.
-* Created an **ECR Repository** for secure image storage.
-* Deployed an **EKS Cluster (v1.30)** with Managed Node Groups (Spot Instances for cost optimization).
+You need Docker, [kind](https://kind.sigs.k8s.io/), kubectl and Helm. This costs nothing.
 
-### 3. Automation (GitHub Actions)
-* **Trigger:** Pushes to the `main` branch.
-* **Pipeline Steps:**
-    1.  Checkout code.
-    2.  Authenticate with AWS.
-    3.  Build Docker Image & Push to ECR.
-    4.  Update Kubernetes Manifests dynamically.
-    5.  Deploy to EKS (Zero-Downtime Deployment).
+```bash
+docker build -t devops-app:1.0.0 .
+kind create cluster --name devops
+kind load docker-image devops-app:1.0.0 --name devops
+helm upgrade --install demo charts/devops-app --wait
+kubectl port-forward svc/demo-devops-app 8080:80
+```
 
-### 4. Observability (Helm)
-* Deployed **kube-prometheus-stack** using Helm.
-* Configured **Grafana** dashboards to monitor Cluster CPU, Memory, and Network traffic.
+Open http://localhost:8080. The `visits` number goes up each time you refresh.
 
----
+To remove everything:
 
-## 📸 Proof of Implementation
+```bash
+kind delete cluster --name devops
+```
 
-### ✅ "Infrastructure
-*(<img width="1399" height="330" alt="Στιγμιότυπο οθόνης 2025-12-03 130527" src="https://github.com/user-attachments/assets/6994f6ea-35e5-495a-8982-83526d9ed08a" />)*
+## What the CI checks
 
-### ✅ CI/CD Pipeline Success
-*(Drag & Drop το screenshot του GitHub Actions εδώ)*
+Every pull request runs these steps on a temporary cluster:
 
-### ✅ Application Live (Load Balancer)
-*(<img width="902" height="182" alt="Στιγμιότυπο οθόνης 2025-12-03 130210" src="https://github.com/user-attachments/assets/1f53a1e7-0477-4ecb-8b38-3110055065ae" />)*
+1. Lint the Helm chart.
+2. Build the Docker image.
+3. Create a kind cluster and load the image into it.
+4. Install the chart and wait until the pods are ready.
+5. Call the application and check that it answers with the visit counter.
 
-### ✅ Observability (Grafana Dashboard)
-*(<img width="1361" height="815" alt="Στιγμιότυπο οθόνης 2025-12-03 141738" src="https://github.com/user-attachments/assets/87c488c0-d4ec-432d-88b0-4a32b2de131f" />)*
+## Deploy to AWS
 
-*(<img width="1369" height="845" alt="Στιγμιότυπο οθόνης 2025-12-03 141719" src="https://github.com/user-attachments/assets/22b99c4f-02ca-4e23-86e0-06d898b6d483" />)*
+**This creates paid AWS resources.** The cluster is not running all the time: I create it for a demo and destroy it afterwards. The Terraform code uses EKS 1.30, so update `cluster_version` to a supported version first.
 
-### ✅ Deployment Verification (Terminal)
-*(<img width="1369" height="672" alt="Στιγμιότυπο οθόνης 2025-12-03 141646" src="https://github.com/user-attachments/assets/38360f4b-a3cf-4250-b2bd-67d4981698e8" />)*
-
----
-
-
-## 🚀 How to Reproduce
-
-### Prerequisites
-* AWS CLI & Terraform installed.
-* Docker & Kubectl installed.
-* Helm installed.
-
-### Step 1: Provision Infrastructure
 ```bash
 cd terraform
 terraform init
-terraform apply --auto-approve
+terraform plan
+terraform apply
+```
 
-### Step 2: Deploy Monitoring Stack
-```bash
-helm repo add prometheus-community [https://prometheus-community.github.io/helm-charts](https://prometheus-community.github.io/helm-charts)
-helm install monitoring prometheus-community/kube-prometheus-stack
+Then run the **Deploy to EKS** workflow from the Actions tab. It needs the repository secrets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`. To find the address of the application:
 
-### Step 3: Access the App
 ```bash
-The GitHub Actions pipeline will automatically deploy the app. Retrieve the URL:
+aws eks update-kubeconfig --name my-devops-cluster --region eu-central-1
 kubectl get svc my-devops-service
+```
 
-## 🧹Cost Management (Teardown)
+Monitoring:
 
-To avoid AWS charges, the infrastructure is destroyed after use:
+```bash
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm install monitoring prometheus-community/kube-prometheus-stack
+```
+
+When you finish, delete the application first, so that AWS removes its load balancer, and then the infrastructure:
+
+```bash
+kubectl delete -f kubernetes/app.yaml
 cd terraform
-terraform destroy --auto-approve
+terraform destroy
+```
+
+## Screenshots from the AWS deployment
+
+**EKS cluster**
+
+<img width="1399" alt="EKS cluster in the AWS console" src="https://github.com/user-attachments/assets/6994f6ea-35e5-495a-8982-83526d9ed08a" />
+
+**Application behind the load balancer** (first version, before the Redis counter was added)
+
+<img width="902" alt="Application response" src="https://github.com/user-attachments/assets/1f53a1e7-0477-4ecb-8b38-3110055065ae" />
+
+**Grafana dashboards**
+
+<img width="1361" alt="Grafana dashboard" src="https://github.com/user-attachments/assets/87c488c0-d4ec-432d-88b0-4a32b2de131f" />
+
+<img width="1369" alt="Grafana dashboard" src="https://github.com/user-attachments/assets/22b99c4f-02ca-4e23-86e0-06d898b6d483" />
+
+<img width="1369" alt="Grafana dashboard" src="https://github.com/user-attachments/assets/38360f4b-a3cf-4250-b2bd-67d4981698e8" />
+
+## Known limits
+
+- Redis has no persistent volume, so the counter starts again when its pod is replaced.
+- The AWS deployment still uses plain manifests. The Helm chart is tested on kind only.
+- The deploy workflow uses long-lived AWS keys. Short-lived credentials through OIDC would be safer.
+
+## Next steps
+
+- Add a Java / Spring Boot service that reads the same Redis data (in progress).
+- Build a Jenkins pipeline for it.
