@@ -1,0 +1,32 @@
+name: Helm CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-chart:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Lint chart
+        run: helm lint charts/devops-app
+
+      - name: Build image
+        run: docker build -t devops-app:1.0.0 .
+
+      - name: Create kind cluster
+        run: kind create cluster --name devops
+
+      - name: Load image into kind
+        run: kind load docker-image devops-app:1.0.0 --name devops
+
+      - name: Install chart
+        run: helm upgrade --install demo charts/devops-app --wait
+
+      - name: Check that the app answers
+        run: kubectl get --raw /api/v1/namespaces/default/services/demo-devops-app:80/proxy/ | grep visits
